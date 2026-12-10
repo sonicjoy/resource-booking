@@ -4,6 +4,8 @@
 *   **Status:** Approved
 *   **Date:** 2026-12-10
 
+> 2026-12-10, after the switch-over: Railway had already been deleted before it began, so passages describing Railway as running or as a fallback are the plan as approved. What happened is under Switch-over order › Results.
+
 --------------------------------------------------------------------------------
 
 ## Overview
@@ -19,7 +21,7 @@ Everything sits in one resource group, `rg-resource-booking-demo` in UK South:
 
 `rb-demo` keeps the database connection string in an app secret named `db`, which feeds the app's `ConnectionStrings__Db` setting.
 
-Railway still hosts the older public demo. It redeploys `main` after CI passes, using settings kept in the Railway dashboard. Among them is the OpenAI key for the assistant, the app's chat panel that turns plain-language requests such as "a room for 8 tomorrow morning" into booking proposals.
+When this design was written, Railway hosted the older public demo. It redeployed `main` after CI passed, using settings kept in the Railway dashboard. Among them was the OpenAI key for the assistant, the app's chat panel that turns plain-language requests such as "a room for 8 tomorrow morning" into booking proposals.
 
 This design makes GitHub Actions deploy every merge to `main` to Azure once the existing build-and-test job passes. A deploy counts as done only when the commit just built is the one answering. A repository switch stops deploys before the demo and after it. Railway is retired once Azure has shown one verified deploy.
 
@@ -67,17 +69,17 @@ The proposed solution has two parts. A deploy job in the existing CI workflow bu
 
 ## Open Questions
 
-*   **Does Contributor on `rb-demo` cover a revision update?** Container Apps may also require `Microsoft.App/managedEnvironments/join/action` on `rb-demo-env`. The first deploy settles this.
-    *   **If it is refused:** assign Contributor on `rb-demo-env` with the command given under One-time setup, then rerun.
-    *   **What that changes:** CI could then also delete or reconfigure the environment. The Risks section reflects this.
-    *   **Why not a custom role:** a custom role holding only that action is defined at subscription level. It would outlive the resource group and break the teardown goal.
+None open.
+
+*   **Answered 2026-12-10 (S5): Contributor on `rb-demo` covers a revision update.** The first deploy updated the app without `Microsoft.App/managedEnvironments/join/action` on `rb-demo-env`, so the fallback role was not assigned and CI cannot delete or reconfigure the environment.
+    *   **If a later deploy is refused that action:** assign Contributor on `rb-demo-env` with the command under One-time setup, then rerun. CI could then also delete or reconfigure the environment. A custom role holding only that action is not an option: it is defined at subscription level, so it would outlive the resource group and break the teardown goal.
 
 ## Decisions
 
 Made by the author on 2026-12-10, while drafting and while resolving two rounds of design review:
 
 *   **CI identity:** a user-assigned managed identity, `rb-demo-deploy`, inside the resource group, so that deleting the group deletes it.
-*   **CI access:** AcrPush and Reader on the registry, and Contributor on `rb-demo`. Contributor on `rb-demo-env` is added only if the first deploy needs it. Risks states what this allows.
+*   **CI access:** AcrPush and Reader on the registry, and Contributor on `rb-demo`. Contributor on `rb-demo-env` is added only if a deploy is refused without it; the first deploy did not need it. Risks states what this allows.
 *   **Registry admin user:** kept. `rb-demo` goes on pulling images with the admin password, which is stored as an app secret. This is an accepted shortcut for a temporary setup.
 *   **Deploy trigger:** every merge to `main`, behind the `AZURE_DEPLOY` switch (Alternative A).
 *   **Deploy order:** a concurrency group only, with no check that a commit is still the head of `main` (Alternative M).
@@ -220,8 +222,10 @@ $rg = "rg-resource-booking-demo"
 az identity create -g $rg -n rb-demo-deploy
 az identity federated-credential create -g $rg --identity-name rb-demo-deploy -n github-main `
   --issuer https://token.actions.githubusercontent.com `
-  --subject repo:sonicjoy/resource-booking:ref:refs/heads/main `
+  --subject repo:sonicjoy@5244412/resource-booking@1472258762:ref:refs/heads/main `
   --audiences api://AzureADTokenExchange
+# The subject uses numeric IDs because the repository's OIDC setting has use_immutable_subject: true.
+# If that setting changes, the subject becomes repo:sonicjoy/resource-booking:ref:refs/heads/main.
 $principal = az identity show -g $rg -n rb-demo-deploy --query principalId -o tsv
 $acrId = az acr show -n ca0ab08e82c3acr --query id -o tsv
 $appId = az containerapp show -g $rg -n rb-demo --query id -o tsv
@@ -239,7 +243,7 @@ What each role allows:
 *   **Reader on the registry:** lets `az acr login` look the registry up.
 *   **Contributor on `rb-demo`:** updating the app and reading its system log.
 
-Only if the first deploy is refused `join/action` (Open Questions), also run:
+Only if a deploy is refused `join/action` (Open Questions), also run:
 
 ```powershell
 $envId = az containerapp env show -g $rg -n rb-demo-env --query id -o tsv
@@ -277,7 +281,17 @@ Steps here are numbered S1–S7, to keep them apart from the implementation plan
 *   **S6. Delete Railway:** the service and its database. Nothing is kept.
 *   **S7. PR 2 (docs):** the edits under Docs.
 
-Up to S6, the change can be undone by reverting PR 1 and turning Railway's auto-deploy back on. After S6, Railway cannot be restored.
+As planned: up to S6, the change can be undone by reverting PR 1 and turning Railway's auto-deploy back on; after S6, Railway cannot be restored. As it happened, Railway was gone before S1 (Results).
+
+#### Results (2026-12-10)
+
+*   **S2:** Railway's settings could not be read, because Railway had already been deleted (S3 and S6 below). So settings parity could not be checked against Railway. `rb-demo` has its own connection string (the `db` secret) and the OpenAI key, which the author set; every other setting is unset, so the app uses its defaults (README › Settings). Any value Railway had overridden is lost. The assistant check passed: "a room for 4 tomorrow at 10" returned a proposal.
+*   **S3 and S6:** nothing to do. The author had deleted the Railway service and its database before the switch-over, so the fallback this order protects (Alternative C) did not exist during S5.
+*   **S4:** #18 merged as `8b42402`; its run showed `deploy` skipped. The pull request's own run also skipped `deploy` (CUJ 3).
+*   **S5:** run 48582315409.
+    *   Attempt 2 failed at `azure/login` with `AADSTS700213`. This repository's OIDC subject setting uses immutable IDs (`gh api repos/sonicjoy/resource-booking/actions/oidc/customization/sub` returns `use_immutable_subject: true`), so GitHub presents the subject with the owner's and repository's numeric IDs, `repo:sonicjoy@5244412/resource-booking@1472258762:ref:refs/heads/main`, not the name-only form. The credential was updated to that subject; One-time setup now shows it. Nothing reached the app.
+    *   Attempt 3 passed: the image was pushed, revision `rb-demo--0000002` was created, and the health loop logged `Live: 8b42402…` about 30 seconds after the update (CUJ 1).
+*   **S7:** PR #19.
 
 ### The demo window
 
@@ -302,15 +316,14 @@ Up to S6, the change can be undone by reverting PR 1 and turning Railway's auto-
     *   The "Live demo" bullet becomes: "**Live demo:** <https://rb-demo.whitedune-f0a37ed0.uksouth.azurecontainerapps.io>, available until the client demo. Sign in as any seeded user: Ana and Ben are employees, Sam is an admin. The assistant runs on OpenAI's gpt-6-luna, within a daily token budget shared by all visitors."
     *   In the Stack paragraph, "It is hosted on Railway from the `Dockerfile`." becomes "It runs from the `Dockerfile` on a container host; deploys from `main` are described in [docs/designs/ci-azure-deploy.md](docs/designs/ci-azure-deploy.md)."
 *   **`docs/designs/resource-booking.md`:**
-    *   Add a dated note under the header: "2026-12-10: hosting moved from Railway to a temporary Azure demo; see ci-azure-deploy.md. Later mentions of Railway (build plan, platform checks, risks, the deployed check) are history."
-    *   The hosting bullet "**Railway:** runs one app service, …" becomes "**Hosting:** one app container, limited to one replica, and one PostgreSQL database. `main` deploys after CI passes."
+    *   Add a dated note under the header: "2026-12-10: hosting moved from Railway, since deleted, to a temporary Azure demo; see ci-azure-deploy.md. Later mentions of Railway (build plan, platform checks, risks, the deployed check) are history."
+    *   The hosting bullet "**Railway:** runs one app service, …" becomes "**Hosting:** one app container, limited to one replica, and one PostgreSQL database. `main` deploys after CI passes while deploys are switched on (see ci-azure-deploy.md)."
     *   In the "Secrets" bullet, "a Railway variable" becomes "a secret on the host".
-*   **`docs/designs/concepts_brief.md`** and **`docs/designs/concept_context.md`:** the same dated note, under the header.
+*   **`docs/designs/concepts_brief.md`:** the same dated note, under the header. (`concept_context.md` was listed here in error: it is kept out of the repository by `.git/info/exclude`.)
 *   **Check:** run `git grep -n -i railway README.md docs/designs`. The expected matches are:
-    *   the three dated notes;
+    *   the two dated notes;
     *   `resource-booking.md`: the platform checks, the "Overlapping deploys" bullet, build-plan steps 1–2 and the deployed check;
     *   `concepts_brief.md`: the stack line and the day-one checks;
-    *   `concept_context.md`: the stack line;
     *   this document.
 
     Any other match is an edit that was missed.
@@ -341,7 +354,7 @@ Run after the client demo, in this order:
 
 *   **Pros:** A second live copy, and a fallback if Azure fails.
 *   **Cons:** Two deploy targets, two bills, and a README that must explain which demo is real.
-*   **Reason for Rejection:** Rejected by author. Railway is no longer wanted. It is kept as a fallback only until S5 passes.
+*   **Reason for Rejection:** Rejected by author. Railway is no longer wanted. The plan kept it as a fallback until S5 passed; in the event it was deleted before the switch-over (Results).
 
 ### Alternative C: Delete Railway at the same step as switching on Azure
 
@@ -438,7 +451,7 @@ Run after the client demo, in this order:
     *   **Risk:**
         *   The federated credential trusts any job on `main` of `sonicjoy/resource-booking` that can request an OIDC token, whatever started it: a push, an issue comment, a schedule or a manual run. On a public repository, anyone can start some of these. Today `ci.yml` is the only workflow and only `deploy` has `id-token: write`; while the credential exists, no other job or workflow may be given that permission (a comment in `ci.yml` says so).
         *   Contributor on `rb-demo` can read the app's secrets: the connection string with the database password, the OpenAI key and the registry admin password. It can also run any image as the app, and so reach the database.
-        *   CI cannot delete the database server or the registry. It cannot delete the environment either, unless the Open Questions fallback is applied.
+        *   CI cannot delete the database server or the registry. It cannot delete the environment either: the first deploy needed no role on it (Open Questions).
     *   **Accepted:** for a temporary demo whose workflows on `main` only the author can change. Pull-request runs cannot request a token.
 *   **Database firewall.**
     *   **Risk:** the "Azure services" rule admits any Azure-hosted address.
@@ -447,7 +460,7 @@ Run after the client demo, in this order:
     *   **Risk:** it can push images, and it sits in an app secret that CI can read.
     *   **Accepted:** see Alternative I.
 *   **First deploy refused a role.**
-    *   **Mitigation:** the Open Questions fallback, then rerun. Railway is still running at that point (S5 comes before S6).
+    *   **Mitigation:** the Open Questions fallback, then rerun. On 2026-12-10 Railway was already deleted, so a failed first deploy had no fallback host; the hand-deployed image kept serving.
 *   **Out-of-order deploys.**
     *   **Risk:** an older commit can stay live until the next merge.
     *   **Accepted:** see Alternative M. `/healthz` shows which commit is live.
@@ -529,8 +542,7 @@ The demo window and the teardown are runbook sections of this document, not plan
 | `README.md` | Modify (PR 2) | The Azure demo link, and a stack line that names no host |
 | `docs/designs/resource-booking.md` | Modify (PR 2) | A dated note, and the "Hosting" and "Secrets" bullets |
 | `docs/designs/concepts_brief.md` | Modify (PR 2) | A dated note |
-| `docs/designs/concept_context.md` | Modify (PR 2) | A dated note |
-| `docs/designs/ci-azure-deploy.md` | Modify | This design: its status, and the answer to the Open Question after S5 |
+| `docs/designs/ci-azure-deploy.md` | Modify | This design: its status, then (PR 2) the S5 results, the answered Open Question and the corrected credential subject |
 
 ### Verification Plan
 
