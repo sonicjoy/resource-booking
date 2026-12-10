@@ -4,6 +4,8 @@
 *   **Status:** Approved
 *   **Date:** 2026-12-10
 
+> 2026-12-10, after the switch-over: Railway had already been deleted before it began, so passages describing Railway as running or as a fallback are the plan as approved. What happened is under Switch-over order › Results.
+
 --------------------------------------------------------------------------------
 
 ## Overview
@@ -19,7 +21,7 @@ Everything sits in one resource group, `rg-resource-booking-demo` in UK South:
 
 `rb-demo` keeps the database connection string in an app secret named `db`, which feeds the app's `ConnectionStrings__Db` setting.
 
-Railway still hosts the older public demo. It redeploys `main` after CI passes, using settings kept in the Railway dashboard. Among them is the OpenAI key for the assistant, the app's chat panel that turns plain-language requests such as "a room for 8 tomorrow morning" into booking proposals.
+When this design was written, Railway hosted the older public demo. It redeployed `main` after CI passed, using settings kept in the Railway dashboard. Among them was the OpenAI key for the assistant, the app's chat panel that turns plain-language requests such as "a room for 8 tomorrow morning" into booking proposals.
 
 This design makes GitHub Actions deploy every merge to `main` to Azure once the existing build-and-test job passes. A deploy counts as done only when the commit just built is the one answering. A repository switch stops deploys before the demo and after it. Railway is retired once Azure has shown one verified deploy.
 
@@ -77,7 +79,7 @@ None open.
 Made by the author on 2026-12-10, while drafting and while resolving two rounds of design review:
 
 *   **CI identity:** a user-assigned managed identity, `rb-demo-deploy`, inside the resource group, so that deleting the group deletes it.
-*   **CI access:** AcrPush and Reader on the registry, and Contributor on `rb-demo`. Contributor on `rb-demo-env` is added only if the first deploy needs it. Risks states what this allows.
+*   **CI access:** AcrPush and Reader on the registry, and Contributor on `rb-demo`. Contributor on `rb-demo-env` is added only if a deploy is refused without it; the first deploy did not need it. Risks states what this allows.
 *   **Registry admin user:** kept. `rb-demo` goes on pulling images with the admin password, which is stored as an app secret. This is an accepted shortcut for a temporary setup.
 *   **Deploy trigger:** every merge to `main`, behind the `AZURE_DEPLOY` switch (Alternative A).
 *   **Deploy order:** a concurrency group only, with no check that a commit is still the head of `main` (Alternative M).
@@ -222,6 +224,8 @@ az identity federated-credential create -g $rg --identity-name rb-demo-deploy -n
   --issuer https://token.actions.githubusercontent.com `
   --subject repo:sonicjoy@5244412/resource-booking@1472258762:ref:refs/heads/main `
   --audiences api://AzureADTokenExchange
+# The subject uses numeric IDs because the repository's OIDC setting has use_immutable_subject: true.
+# If that setting changes, the subject becomes repo:sonicjoy/resource-booking:ref:refs/heads/main.
 $principal = az identity show -g $rg -n rb-demo-deploy --query principalId -o tsv
 $acrId = az acr show -n ca0ab08e82c3acr --query id -o tsv
 $appId = az containerapp show -g $rg -n rb-demo --query id -o tsv
@@ -239,7 +243,7 @@ What each role allows:
 *   **Reader on the registry:** lets `az acr login` look the registry up.
 *   **Contributor on `rb-demo`:** updating the app and reading its system log.
 
-Only if the first deploy is refused `join/action` (Open Questions), also run:
+Only if a deploy is refused `join/action` (Open Questions), also run:
 
 ```powershell
 $envId = az containerapp env show -g $rg -n rb-demo-env --query id -o tsv
@@ -277,15 +281,15 @@ Steps here are numbered S1–S7, to keep them apart from the implementation plan
 *   **S6. Delete Railway:** the service and its database. Nothing is kept.
 *   **S7. PR 2 (docs):** the edits under Docs.
 
-Up to S6, the change can be undone by reverting PR 1 and turning Railway's auto-deploy back on. After S6, Railway cannot be restored.
+As planned: up to S6, the change can be undone by reverting PR 1 and turning Railway's auto-deploy back on; after S6, Railway cannot be restored. As it happened, Railway was gone before S1 (Results).
 
 #### Results (2026-12-10)
 
-*   **S2:** Railway's settings could not be read, because Railway had already been deleted (S3 and S6 below). Every setting except the OpenAI key was left at the app's defaults (README › Settings); the author set the key. The assistant check passed: "a room for 4 tomorrow at 10" returned a proposal.
+*   **S2:** Railway's settings could not be read, because Railway had already been deleted (S3 and S6 below). So settings parity could not be checked against Railway. `rb-demo` has its own connection string (the `db` secret) and the OpenAI key, which the author set; every other setting is unset, so the app uses its defaults (README › Settings). Any value Railway had overridden is lost. The assistant check passed: "a room for 4 tomorrow at 10" returned a proposal.
 *   **S3 and S6:** nothing to do. The author had deleted the Railway service and its database before the switch-over, so the fallback this order protects (Alternative C) did not exist during S5.
 *   **S4:** #18 merged as `8b42402`; its run showed `deploy` skipped. The pull request's own run also skipped `deploy` (CUJ 3).
 *   **S5:** run 48582315409.
-    *   Attempt 2 failed at `azure/login` with `AADSTS700213`. GitHub presents the subject with the owner's and repository's numeric IDs, `repo:sonicjoy@5244412/resource-booking@1472258762:ref:refs/heads/main`, not the name-only form. The credential was updated to that subject; One-time setup now shows it. Nothing reached the app.
+    *   Attempt 2 failed at `azure/login` with `AADSTS700213`. This repository's OIDC subject setting uses immutable IDs (`gh api repos/sonicjoy/resource-booking/actions/oidc/customization/sub` returns `use_immutable_subject: true`), so GitHub presents the subject with the owner's and repository's numeric IDs, `repo:sonicjoy@5244412/resource-booking@1472258762:ref:refs/heads/main`, not the name-only form. The credential was updated to that subject; One-time setup now shows it. Nothing reached the app.
     *   Attempt 3 passed: the image was pushed, revision `rb-demo--0000002` was created, and the health loop logged `Live: 8b42402…` about 30 seconds after the update (CUJ 1).
 *   **S7:** PR #19.
 
@@ -350,7 +354,7 @@ Run after the client demo, in this order:
 
 *   **Pros:** A second live copy, and a fallback if Azure fails.
 *   **Cons:** Two deploy targets, two bills, and a README that must explain which demo is real.
-*   **Reason for Rejection:** Rejected by author. Railway is no longer wanted. It is kept as a fallback only until S5 passes.
+*   **Reason for Rejection:** Rejected by author. Railway is no longer wanted. The plan kept it as a fallback until S5 passed; in the event it was deleted before the switch-over (Results).
 
 ### Alternative C: Delete Railway at the same step as switching on Azure
 
