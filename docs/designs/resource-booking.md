@@ -4,6 +4,8 @@
 * **Status:** Approved
 * **Date:** 2026-11-25
 
+> 2026-12-10: hosting moved from Railway, since deleted, to a temporary Azure demo; see [ci-azure-deploy.md](ci-azure-deploy.md). Later mentions of Railway (build plan, platform checks, risks, the deployed check) are history.
+
 ---
 
 ## Overview
@@ -386,7 +388,7 @@ Simple layouts built from stock Fluent UI components. All times are shown in the
 * **Start-up:** the app applies migrations, then seeds the database if it is empty.
 * **Reseed:** the only bulk delete. In one transaction it empties every app table except `token_usage` and the Data Protection keys, then re-runs the seed with fixed ids. Seeded users therefore keep their sessions, and a session whose user no longer exists is rejected. Interrupting another visitor is an accepted cost.
 * **Config:** comes from environment variables: `ConnectionStrings__Db`, `OpenAI__ApiKey`, `OpenAI__Model`, `Booking__TimeZone`, and the `Assistant__*` limits (`DailyTokenBudget`, `MessagesPerMinute`, `TimeoutSeconds`, `MaxTurns`, `MaxIterations`, `MaxOutputTokens`). Without `OpenAI__ApiKey` the assistant answers that it isn't set up, and the forms work as usual.
-* **Railway:** runs one app service, pinned to one replica, and one PostgreSQL service. It deploys `main` after CI passes.
+* **Hosting:** one app container, limited to one replica, and one PostgreSQL database. `main` deploys after CI passes while deploys are switched on (see [ci-azure-deploy.md](ci-azure-deploy.md)).
 
 ## Alternatives Considered
 
@@ -419,7 +421,7 @@ The options rejected during ideation are in [concepts_brief.md](concepts_brief.m
 * **Overlapping deploys.** Migrations on start are safe with one replica. They also stay backward-compatible, in case Railway briefly runs the old and new containers together.
 * **Model failure.** Covered under Assistant: the panel replies with an error, and the forms keep working.
 * **Public demo.** Anyone with the link can sign in as any seeded user, including an admin. The global token budget caps model spend, and reseed restores the data.
-* **Secrets.** The OpenAI key lives in a Railway variable and in local user-secrets. It is never committed, logged or sent to the browser. The Data Protection keys that sign session cookies are stored unencrypted in the app's database, so anyone who can read the database can forge a session; production would protect them with a key vault or certificate.
+* **Secrets.** The OpenAI key lives in a secret on the host and in local user-secrets. It is never committed, logged or sent to the browser. The Data Protection keys that sign session cookies are stored unencrypted in the app's database, so anyone who can read the database can forge a session; production would protect them with a key vault or certificate.
 * **Scale.** One office, tens of resources, hundreds of users. The row lock serialises bookings per resource only.
 
 ---
