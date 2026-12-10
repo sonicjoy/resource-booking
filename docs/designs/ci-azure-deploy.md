@@ -134,6 +134,7 @@ Made by the author on 2026-12-10, while drafting and while resolving two rounds 
     *   No deploy can start.
     *   The resource group is gone, and with it the identity, the registry, the database and the app.
     *   The GitHub variables are gone.
+    *   `rb-demo.sonicjoy-solutions.com` no longer resolves.
     *   The two repository edits are made.
 
 ## Technical Plan (Architecture)
@@ -298,6 +299,7 @@ As planned: up to S6, the change can be undone by reverting PR 1 and turning Rai
 *   **Before demo day:** set `AZURE_DEPLOY=false`, then check in the Actions tab that no deploy is running or waiting. A run that is already waiting started before the switch changed, so it still deploys.
 *   **During the window:** set minimum replicas to 1 (`az containerapp update -g rg-resource-booking-demo -n rb-demo --min-replicas 1`), so the client never waits for a cold start. Open the site a few minutes before the demo.
 *   **Afterwards:** set minimum replicas back to 0 with the same command. Deploys do not change it.
+*   **Address shown to the client:** <https://rb-demo.sonicjoy-solutions.com>, added on 2026-12-10. Two records at the domain's DNS host (GoDaddy) point it at the app: a CNAME `rb-demo` → `rb-demo.whitedune-f0a37ed0.uksouth.azurecontainerapps.io`, and a TXT `asuid.rb-demo` holding the app's domain verification ID. The app serves it with a free managed certificate bound in `rb-demo-env`. The `azurecontainerapps.io` address keeps working, and CI's health check stays on it.
 
 ### Rollback
 
@@ -334,9 +336,10 @@ Run after the client demo, in this order:
 
 1.  Delete the switch: `gh variable delete AZURE_DEPLOY`.
 2.  In the Actions tab, check that no deploy is running or waiting.
-3.  Delete the resource group: `az group delete -n rg-resource-booking-demo`. Check the name before confirming. This removes the app, registry, database, logs, and the CI identity with its credential and role assignments.
-4.  Delete the other variables: `gh variable delete AZURE_CLIENT_ID`, then the same for `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`.
-5.  In one PR, make the two repository edits:
+3.  At the domain's DNS host (GoDaddy), delete the CNAME `rb-demo` and the TXT `asuid.rb-demo` from sonicjoy-solutions.com, and check that `rb-demo.sonicjoy-solutions.com` no longer resolves. Do this before step 4: a CNAME left pointing at a deleted app's address is a dangling record, and someone who later claims that address could serve their own content under the domain.
+4.  Delete the resource group: `az group delete -n rg-resource-booking-demo`. Check the name before confirming. This removes the app, registry, database, logs, and the CI identity with its credential and role assignments.
+5.  Delete the other variables: `gh variable delete AZURE_CLIENT_ID`, then the same for `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`.
+6.  In one PR, make the two repository edits:
     *   the README's live-demo bullet says there is no live demo;
     *   the `deploy` job is removed from `ci.yml`.
 

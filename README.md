@@ -2,7 +2,7 @@
 
 An internal web app for booking meeting rooms, pool cars and catering. Employees book from a day overview or by asking an assistant in plain words. Admins manage users and resources, retire rooms and deactivate leavers, and read utilisation, history and assistant traces. The server enforces every booking rule, and PostgreSQL refuses double bookings.
 
-* **Live demo:** https://rb-demo.whitedune-f0a37ed0.uksouth.azurecontainerapps.io, available until the client demo. Sign in as any seeded user: Ana and Ben are employees, Sam is an admin. The assistant runs on OpenAI's gpt-6-luna, within a daily token budget shared by all visitors.
+* **Live demo:** https://rb-demo.sonicjoy-solutions.com, available until the client demo. Sign in as any seeded user: Ana and Ben are employees, Sam is an admin. The assistant runs on OpenAI's gpt-6-luna, within a daily token budget shared by all visitors.
 * **Design:** [docs/designs/resource-booking.md](docs/designs/resource-booking.md) covers the problem, user journeys, data model, rules, API, lock order, assistant and the build plan. [docs/designs/month-view.md](docs/designs/month-view.md) adds the month view and narrows what admins see of other people's bookings.
 
 ## What it does
