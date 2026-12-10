@@ -24,7 +24,7 @@ jobs:
 
   # Deploys main to the Azure demo (docs/designs/ci-azure-deploy.md). Off unless the repository variable AZURE_DEPLOY is 'true'.
   # Azure trusts any job on main that can request an OIDC token, whatever started it:
-  # while the rb-demo-deploy credential exists, no other job or workflow may be given id-token: write.
+  # while the rb-demo-deploy identity's federated credential exists, no other job or workflow may be given id-token: write.
   deploy:
     needs: build-and-test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY == 'true'

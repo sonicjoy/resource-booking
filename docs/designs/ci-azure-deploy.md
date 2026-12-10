@@ -166,7 +166,7 @@ The concurrency group lets one deploy run at a time. GitHub keeps at most one mo
 
 The deploy command sets only the image and `--max-replicas 1`. Minimum replicas belong to the operator (see The demo window).
 
-Fixed values go in the job's `env:`: `RG=rg-resource-booking-demo`, `APP=rb-demo`, `ACR=ca0ab08e82c3acr`, and `URL` (the site address above). The client, tenant and subscription IDs live in repository variables, not secrets, because they are identifiers; the federated credential is what grants access. `actions/checkout` and `azure/login` are pinned to the full commit SHAs of their `v4` and `v2` releases, with the tag in a comment, because every step in this job can request an Azure token. The job has `timeout-minutes: 20`, so a hung push or update cannot hold the concurrency group for GitHub's 6-hour default.
+Fixed values go in the job's `env:`: `RG=rg-resource-booking-demo`, `APP=rb-demo`, `ACR=ca0ab08e82c3acr`, and `URL` (the site address above). The client, tenant and subscription IDs live in repository variables, not secrets, because they are identifiers; the federated credential is what grants access. `actions/checkout` and `azure/login` are pinned to the full commit SHAs of their `v4` and `v2` releases, with the tag in a comment, because every step in this job can request an Azure token. The job has `timeout-minutes: 20`, so a hung push or update cannot hold the concurrency group for GitHub's 6-hour default. A job stopped by that limit is cancelled rather than failed, so the log step below does not run; this is accepted, and the commands are in Rollback and One-time setup.
 
 The image is referred to as `$ACR.azurecr.io/rb-demo:${{ github.sha }}`. The steps are:
 
@@ -288,7 +288,7 @@ Up to S6, the change can be undone by reverting PR 1 and turning Railway's auto-
 ### Rollback
 
 *   **A bad commit that starts:**
-    1.  Redeploy the previous image: `az containerapp update -g rg-resource-booking-demo -n rb-demo --image ca0ab08e82c3acr.azurecr.io/rb-demo:<previous sha> --max-replicas 1`. Every image stays in the registry under its commit tag, and `/healthz` then reports the previous hash.
+    1.  Redeploy the previous image: `az containerapp update -g rg-resource-booking-demo -n rb-demo --image ca0ab08e82c3acr.azurecr.io/rb-demo:<previous sha> --max-replicas 1`. Every image stays in the registry under its commit tag (a rerun of a commit rebuilds it from a fresh base image and replaces that tag), and `/healthz` then reports the previous hash.
     2.  Revert the commit on `main`.
 *   **A failure caused outside the code** (a setting or secret): rerunning the same commit does not restart the app, because the image in its template is unchanged and so no new revision is made. After fixing the cause, run `az containerapp revision restart -g rg-resource-booking-demo -n rb-demo --revision <name>` (the name is in `az containerapp revision list`).
 *   **A migration that changes data or schema:** rolling back the image does not roll back the database.
