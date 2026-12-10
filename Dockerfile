@@ -9,4 +9,7 @@ WORKDIR /app
 COPY --from=build /app .
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080
+# The commit this image was built from, reported by /healthz; set with --build-arg BUILD_SHA=<sha>.
+ARG BUILD_SHA
+ENV BUILD_SHA=$BUILD_SHA
 ENTRYPOINT ["dotnet", "ResourceBooking.dll"]

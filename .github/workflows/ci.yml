@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
@@ -18,3 +21,59 @@ jobs:
       - run: dotnet format --verify-no-changes --no-restore
       - run: pwsh tests/ResourceBooking.E2E/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
       - run: dotnet test -c Release --no-build --filter-not-trait "Category=Eval"
+
+  # Deploys main to the Azure demo (docs/designs/ci-azure-deploy.md). Off unless the repository variable AZURE_DEPLOY is 'true'.
+  # Azure trusts any job on main that can request an OIDC token, whatever started it:
+  # while the rb-demo-deploy identity's federated credential exists, no other job or workflow may be given id-token: write.
+  deploy:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      id-token: write
+      contents: read
+    concurrency:
+      group: azure-deploy
+      cancel-in-progress: false
+    env:
+      RG: rg-resource-booking-demo
+      APP: rb-demo
+      ACR: ca0ab08e82c3acr
+      URL: https://rb-demo.whitedune-f0a37ed0.uksouth.azurecontainerapps.io
+      IMAGE: ca0ab08e82c3acr.azurecr.io/rb-demo:${{ github.sha }}
+    steps:
+      # Pinned by commit: every step in this job can request an Azure token.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2 (v2.3.1)
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Build and push the image
+        run: |
+          docker build --pull --build-arg BUILD_SHA="$GITHUB_SHA" -t "$IMAGE" .
+          az acr login -n "$ACR"
+          docker push "$IMAGE"
+      - name: Point the app at the image
+        run: az containerapp update -g "$RG" -n "$APP" --image "$IMAGE" --max-replicas 1 --output none
+      - name: Wait until /healthz reports this commit
+        run: |
+          deadline=$((SECONDS + 300))
+          i=0
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            i=$((i + 1))
+            build=$(curl -s --max-time 10 "$URL/healthz" | jq -r '.build // empty' 2>/dev/null || true)
+            if [ "$build" = "$GITHUB_SHA" ]; then echo "Live: $build"; exit 0; fi
+            echo "Try $i: build='$build'"
+            sleep 10
+          done
+          echo "::error::/healthz did not report $GITHUB_SHA within 5 minutes"
+          exit 1
+      - name: How to read the logs
+        if: failure()
+        run: |
+          # The repository is public: print the system log only, never the app's console output.
+          az containerapp logs show -g "$RG" -n "$APP" --type system --tail 100 || true
+          echo "Console log (run locally): az containerapp logs show -g $RG -n $APP --type console --tail 200"
+          echo "Or in the Azure portal: Container App $APP > Monitoring > Log stream."
