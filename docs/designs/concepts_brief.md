@@ -3,6 +3,8 @@
 * **Author:** Joe Luo
 * **Date:** 2026-11-25
 
+> 2026-12-10: hosting moved from Railway, since deleted, to a temporary Azure demo; see [ci-azure-deploy.md](ci-azure-deploy.md). Later mentions of Railway (the stack line, the day-one checks) are history.
+
 ## Overview
 
 An internal portal where employees book meeting rooms, cars and catering, and admins manage what can be booked. Sign-in is a mocked company SSO with two roles, Employee and Admin. Employees book from a free/busy overview through one booking form. Admins use forms to manage users, resources and booking rules, see utilisation and history, retire resources and deactivate leavers; affected bookings are cancelled with a notice. The database refuses overlapping bookings for every resource; code checks every other rule. Second priority: an assistant (OpenAI through Microsoft.Extensions.AI) that reads data and proposes bookings, never commits them, and stores a trace of every conversation for evals.
