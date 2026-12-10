@@ -23,10 +23,13 @@ jobs:
       - run: dotnet test -c Release --no-build --filter-not-trait "Category=Eval"
 
   # Deploys main to the Azure demo (docs/designs/ci-azure-deploy.md). Off unless the repository variable AZURE_DEPLOY is 'true'.
+  # Azure trusts any job on main that can request an OIDC token, whatever started it:
+  # while the rb-demo-deploy credential exists, no other job or workflow may be given id-token: write.
   deploy:
     needs: build-and-test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AZURE_DEPLOY == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       id-token: write
       contents: read
@@ -40,7 +43,8 @@ jobs:
       URL: https://rb-demo.whitedune-f0a37ed0.uksouth.azurecontainerapps.io
       IMAGE: ca0ab08e82c3acr.azurecr.io/rb-demo:${{ github.sha }}
     steps:
-      - uses: actions/checkout@v4
+      # Pinned by commit: every step in this job can request an Azure token.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2 (v2.3.1)
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -55,7 +59,10 @@ jobs:
         run: az containerapp update -g "$RG" -n "$APP" --image "$IMAGE" --max-replicas 1 --output none
       - name: Wait until /healthz reports this commit
         run: |
-          for i in $(seq 1 30); do
+          deadline=$((SECONDS + 300))
+          i=0
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            i=$((i + 1))
             build=$(curl -s --max-time 10 "$URL/healthz" | jq -r '.build // empty' 2>/dev/null || true)
             if [ "$build" = "$GITHUB_SHA" ]; then echo "Live: $build"; exit 0; fi
             echo "Try $i: build='$build'"

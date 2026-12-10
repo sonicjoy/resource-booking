@@ -47,7 +47,7 @@ The proposed solution has two parts. A deploy job in the existing CI workflow bu
 *   The deploy job passes only when `/healthz`, requested over HTTPS, returns the full commit hash it built, within 5 minutes of the update. Otherwise it fails and prints the commands that show the container's logs.
 *   GitHub stores no Azure password. It signs in through OIDC with a federated credential.
 *   The image is built from the commit being deployed, from a freshly pulled base image. It is tagged with the commit hash, and the hash is also built into the image.
-*   One repository variable, `AZURE_DEPLOY`, turns deploys on. When it is unset or anything other than `true`, the deploy job is skipped, not failed. The same switch is the code freeze before the client demo and the shutdown after it.
+*   One repository variable, `AZURE_DEPLOY`, turns deploys on. When it is unset or anything other than `true` (compared without regard to case, so `TRUE` also deploys), the deploy job is skipped, not failed. The same switch is the code freeze before the client demo and the shutdown after it.
 *   Pull requests never deploy and never receive Azure credentials.
 *   The app on Azure has every setting it had on Railway, the OpenAI key included, before Railway is deleted.
 *   Railway is retired after one verified Azure deploy: auto-deploy off first, then the service and its database deleted.
@@ -104,7 +104,7 @@ Made by the author on 2026-12-10, while drafting and while resolving two rounds 
 *   **Given:** the same as CUJ 1, but the new revision cannot start. For example, its migration throws, or it cannot reach the database.
 *   **When:** the deploy job runs.
 *   **Then:**
-    1.  `/healthz` never returns the new hash, so after 30 tries the job fails.
+    1.  `/healthz` never returns the new hash, so after 5 minutes the job fails.
     2.  The job prints the commands for reading the system and console logs.
     3.  The author reads the logs, then fixes the cause or redeploys the previous image (Rollback).
 *   **How this is checked:** by reading the workflow. It is not drilled live (Alternative L).
@@ -152,7 +152,7 @@ push to main ──► ci.yml
                          2. docker build --pull --build-arg BUILD_SHA=<sha> -t <acr>/rb-demo:<sha>
                          3. az acr login; docker push
                          4. az containerapp update --image <acr>/rb-demo:<sha> --max-replicas 1
-                         5. health loop: /healthz every 10 s, up to 30 tries, until build == <sha>
+                         5. health loop: /healthz every 10 s, for at most 5 min, until build == <sha>
                          6. if failure(): print system log (best effort) and the commands for full logs
 ```
 
@@ -166,11 +166,11 @@ The concurrency group lets one deploy run at a time. GitHub keeps at most one mo
 
 The deploy command sets only the image and `--max-replicas 1`. Minimum replicas belong to the operator (see The demo window).
 
-Fixed values go in the job's `env:`: `RG=rg-resource-booking-demo`, `APP=rb-demo`, `ACR=ca0ab08e82c3acr`, and `URL` (the site address above). The client, tenant and subscription IDs live in repository variables, not secrets, because they are identifiers; the federated credential is what grants access. `azure/login` is pinned to the full commit SHA of its `v2` release, with the tag in a comment, because this action receives an Azure token.
+Fixed values go in the job's `env:`: `RG=rg-resource-booking-demo`, `APP=rb-demo`, `ACR=ca0ab08e82c3acr`, and `URL` (the site address above). The client, tenant and subscription IDs live in repository variables, not secrets, because they are identifiers; the federated credential is what grants access. `actions/checkout` and `azure/login` are pinned to the full commit SHAs of their `v4` and `v2` releases, with the tag in a comment, because every step in this job can request an Azure token. The job has `timeout-minutes: 20`, so a hung push or update cannot hold the concurrency group for GitHub's 6-hour default.
 
 The image is referred to as `$ACR.azurecr.io/rb-demo:${{ github.sha }}`. The steps are:
 
-1.  `actions/checkout@v4`.
+1.  `actions/checkout@<sha> # v4`.
 2.  `azure/login@<sha> # v2`, with `client-id`, `tenant-id` and `subscription-id` from `vars`.
 3.  `docker build --pull --build-arg BUILD_SHA=${{ github.sha }} -t <image> .`, then `az acr login -n $ACR` and `docker push <image>`.
 4.  `az containerapp update -g $RG -n $APP --image <image> --max-replicas 1`.
@@ -186,10 +186,12 @@ The commit hash goes into the image:
 *   The Dockerfile's final stage gains `ARG BUILD_SHA` and `ENV BUILD_SHA=$BUILD_SHA`.
 *   `/healthz` reads `BUILD_SHA` from configuration and adds `"build"` to its body. The value is null when the setting is unset or empty. A build without `--build-arg` sets it to an empty string.
 
-The health loop requests `/healthz` up to 30 times, 10 seconds apart. Each request has a 10-second limit. A failed request, a non-200 answer, a body that is not JSON, or a different hash all mean "not yet". The runner's shell stops on the first failing command, so every request is guarded:
+The health loop requests `/healthz` every 10 seconds until a 5-minute deadline. Each request has a 10-second limit; the loop is bounded by the deadline rather than a count of tries, because slow requests would otherwise stretch it. A failed request, a non-200 answer, a body that is not JSON, or a different hash all mean "not yet". The runner's shell stops on the first failing command, so every request is guarded:
 
 ```bash
-for i in $(seq 1 30); do
+deadline=$((SECONDS + 300)); i=0
+while [ "$SECONDS" -lt "$deadline" ]; do
+  i=$((i + 1))
   build=$(curl -s --max-time 10 "$URL/healthz" | jq -r '.build // empty' 2>/dev/null || true)
   if [ "$build" = "$GITHUB_SHA" ]; then echo "Live: $build"; exit 0; fi
   echo "Try $i: build='$build'"; sleep 10
@@ -288,6 +290,7 @@ Up to S6, the change can be undone by reverting PR 1 and turning Railway's auto-
 *   **A bad commit that starts:**
     1.  Redeploy the previous image: `az containerapp update -g rg-resource-booking-demo -n rb-demo --image ca0ab08e82c3acr.azurecr.io/rb-demo:<previous sha> --max-replicas 1`. Every image stays in the registry under its commit tag, and `/healthz` then reports the previous hash.
     2.  Revert the commit on `main`.
+*   **A failure caused outside the code** (a setting or secret): rerunning the same commit does not restart the app, because the image in its template is unchanged and so no new revision is made. After fixing the cause, run `az containerapp revision restart -g rg-resource-booking-demo -n rb-demo --revision <name>` (the name is in `az containerapp revision list`).
 *   **A migration that changes data or schema:** rolling back the image does not roll back the database.
     *   `resource-booking.md` (bullet "Overlapping deploys") requires migrations to stay backward-compatible. This design reads that as "no dropped or renamed columns in the release that stops using them".
     *   For a destructive mistake, PostgreSQL Flexible Server can restore to any point in its 7-day backup window, into a new server.
@@ -433,7 +436,7 @@ Run after the client demo, in this order:
     *   **Mitigation:** every deploy sets `--max-replicas 1`, and migrations stay backward-compatible (Rollback).
 *   **What CI can reach.**
     *   **Risk:**
-        *   The federated credential trusts any workflow run on `main` of `sonicjoy/resource-booking`, not only this job.
+        *   The federated credential trusts any job on `main` of `sonicjoy/resource-booking` that can request an OIDC token, whatever started it: a push, an issue comment, a schedule or a manual run. On a public repository, anyone can start some of these. Today `ci.yml` is the only workflow and only `deploy` has `id-token: write`; while the credential exists, no other job or workflow may be given that permission (a comment in `ci.yml` says so).
         *   Contributor on `rb-demo` can read the app's secrets: the connection string with the database password, the OpenAI key and the registry admin password. It can also run any image as the app, and so reach the database.
         *   CI cannot delete the database server or the registry. It cannot delete the environment either, unless the Open Questions fallback is applied.
     *   **Accepted:** for a temporary demo whose workflows on `main` only the author can change. Pull-request runs cannot request a token.
@@ -457,6 +460,7 @@ Run after the client demo, in this order:
 *   **Logs.**
     *   **Mitigation:** only the system log reaches the public Actions log; console output stays in Azure.
 *   **Cost.**
+    *   **Risk:** a job holding the credential could also raise the app's replicas and size, and so the bill.
     *   **Accepted:**
         *   Compute stays near zero between visits with minimum replicas 0.
         *   The PostgreSQL server and the registry bill until teardown.
